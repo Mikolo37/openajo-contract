@@ -14,6 +14,8 @@
 * [Settlement](design/settlement.md)
 * [Reputation](design/reputation.md)
 * [Decision: member status flags](design/member-status.md)
+* [Formal specification (TLA+)](design/formal-spec.md)
+* [Economic model](design/economic-model.md)
 
 ## 📜 Contract reference
 

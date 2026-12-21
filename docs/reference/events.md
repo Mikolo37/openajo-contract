@@ -37,6 +37,7 @@ Topic namespace: `circle`.
 | `join` | `(id: u32, member: Address)` | A member joins |
 | `remove` | `(id: u32, member: Address)` | The creator removes a member from an open circle |
 | `start` | `id: u32` | The circle activates (fills to `size`) |
+| `metrics` | `(token: Address, active_circles: u32, total_circles: u32, settlements: u64, total_locked: i128)` | Every `metrics_interval`-th settlement, when the admin has set an interval (#345); see below |
 | `contrib` | `(id: u32, member: Address, cycle: u32)` | A member contributes (also emitted for the credited member of a `contribute_for`) |
 | `invite` | `(id: u32, creator: Address, member: Address)` | The creator invites an address to an invite-only circle (#38) |
 | `contrib_for` | `(id: u32, payer: Address, member: Address, cycle: u32)` | A sponsor paid a member's contribution via `contribute_for` (#40) |
@@ -51,6 +52,26 @@ Topic namespace: `circle`.
 | `expire` | `id: u32` | An unfilled circle is expired after its join deadline; the cancel events follow (#35) |
 | `creator` | `(id: u32, from: Address, to: Address)` | The creator role of an open circle is transferred (#36) |
 | `paused` | `paused: bool` | The admin pauses or unpauses new funds (#34) |
+
+### The `metrics` event (#345)
+
+Off by default. The admin sets `set_metrics_interval(n)`; from then on every
+`n`-th settled cycle (counted across all circles) publishes one `metrics` event
+for the settled circle's token. `0` turns it off again.
+
+| Field | Meaning |
+| --- | --- |
+| `token` | Token of the circle whose settlement triggered the event |
+| `active_circles` | Circles currently `Active`, across all tokens |
+| `total_circles` | Circles ever created |
+| `settlements` | Settlements processed since deployment (force-skipped cycles are not counted) |
+| `total_locked` | The contract's balance of `token` at that moment: all escrow in that token |
+
+An indexer builds a time series keyed by `(token, settlements)`. `total_locked`
+is read from the token, so tokens sent to the contract directly are counted too.
+`active_circles` and `settlements` count from the version that introduces them, so
+a contract upgraded with circles already running under-counts those until they
+finish. The same counters are readable at any time with `get_metrics()`.
 
 Note that `start`, `complete`, and `cancel` publish a bare `u32`, not a tuple —
 they carry only the circle id. The others publish tuples.

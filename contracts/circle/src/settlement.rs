@@ -378,6 +378,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
         // so a completed circle leaves nothing escrowed.
         refund_prepaid(&env, circle_id, &circle, &members, &tok, &this);
         crate::events::complete(&env, circle_id);
+        crate::metrics::circle_completed(&env);
     } else {
         circle.current_cycle = cycle + 1;
         // #41: the new current cycle starts with prepaid balances applied.
@@ -388,6 +389,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     // edge), so it must not be paid again next cycle (#224).
     circle.carried_pot = 0;
     crate::storage::write_circle(&env, circle_id, &circle);
+    crate::metrics::settlement_processed(&env, &circle.token);
 
     // ── Clear re-entrancy guard ──────────────────────────────────────────────
     env.storage().instance().remove(&guard_key);
@@ -524,6 +526,7 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
         // #41: refund prepaid cycles the finished rotation never reached.
         refund_prepaid(&env, circle_id, &circle, &members, &tok, &this);
         crate::events::complete(&env, circle_id);
+        crate::metrics::circle_completed(&env);
     } else {
         circle.current_cycle = cycle + 1;
         // #41: the new current cycle starts with prepaid balances applied.
