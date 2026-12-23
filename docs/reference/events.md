@@ -38,6 +38,7 @@ Topic namespace: `circle`.
 | `leave` | `(id: u32, member: Address)` | A member leaves an open circle and takes the deposit back. A sole creator leaving cancels the circle instead and emits `cancel` |
 | `remove` | `(id: u32, member: Address)` | The creator removes a member from an open circle |
 | `start` | `id: u32` | The circle activates (fills to `size`) |
+| `metrics` | `(token: Address, active_circles: u32, total_circles: u32, settlements: u64, total_locked: i128)` | Every `metrics_interval`-th settlement, when the admin has set an interval (#345); see below |
 | `circle_activated` | `(id: u32, started_at: u64, member_count: u32)` | The circle transitions `Open` → `Active` when the last member joins (#233); `started_at` is the effective start (`max(join timestamp, start_at)`) and `member_count` equals the circle's `size`. Emitted alongside `start`, which is retained for existing consumers |
 | `contrib` | `(id: u32, member: Address, cycle: u32)` | A member contributes (also emitted for the credited member of a `contribute_for`) |
 | `invite` | `(id: u32, creator: Address, member: Address)` | The creator invites an address to an invite-only circle (#38) |
@@ -61,6 +62,26 @@ Topic namespace: `circle`.
 | `upgrade` | `new_wasm_hash: BytesN<32>` | The admin replaces the contract Wasm |
 | `propose_admin` | `new_admin: Address` | The admin proposes a new admin |
 | `accept_admin` | `new_admin: Address` | The proposed admin accepts the transfer |
+
+### The `metrics` event (#345)
+
+Off by default. The admin sets `set_metrics_interval(n)`; from then on every
+`n`-th settled cycle (counted across all circles) publishes one `metrics` event
+for the settled circle's token. `0` turns it off again.
+
+| Field | Meaning |
+| --- | --- |
+| `token` | Token of the circle whose settlement triggered the event |
+| `active_circles` | Circles currently `Active`, across all tokens |
+| `total_circles` | Circles ever created |
+| `settlements` | Settlements processed since deployment (force-skipped cycles are not counted) |
+| `total_locked` | The contract's balance of `token` at that moment: all escrow in that token |
+
+An indexer builds a time series keyed by `(token, settlements)`. `total_locked`
+is read from the token, so tokens sent to the contract directly are counted too.
+`active_circles` and `settlements` count from the version that introduces them, so
+a contract upgraded with circles already running under-counts those until they
+finish. The same counters are readable at any time with `get_metrics()`.
 
 Note that `start`, `complete`, and `cancel` publish a bare `u32`, not a tuple —
 they carry only the circle id. The others publish tuples.

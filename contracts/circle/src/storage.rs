@@ -47,6 +47,13 @@ pub enum DataKey {
     /// bool: set while the admin has paused new funds entering (#34).
     /// Instance storage.
     Paused,
+    /// u32: circles currently `Active` (#345) — instance storage.
+    ActiveCircles,
+    /// u64: settlements processed since deployment (#345) — instance storage.
+    Settlements,
+    /// u32: emit a metrics event every this many settlements; 0 = off
+    /// (#345) — instance storage.
+    MetricsInterval,
     /// bool marker: this address is an anchor the admin trusts to open and
     /// confirm deposits (#341) — persistent storage.
     Anchor(Address),

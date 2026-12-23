@@ -53,6 +53,13 @@ fn every_circle_event_keeps_its_topics_and_data() {
         events::remove(e, 7, &a)
     });
     check(e, &id, "start", 7u32, || events::start(e, 7));
+    check(
+        e,
+        &id,
+        "metrics",
+        (a.clone(), 2u32, 9u32, 40u64, 1_500i128),
+        || events::metrics(e, &a, 2, 9, 40, 1_500),
+    );
     check(e, &id, "paused", true, || events::paused(e, true));
     check(e, &id, "expire", 7u32, || events::expire(e, 7));
     check(e, &id, "creator", (7u32, a.clone(), b.clone()), || {

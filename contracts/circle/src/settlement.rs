@@ -462,6 +462,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
         // #225: one cross-contract call for the whole circle's completions.
         report_completions(&rep, &this, &completion_reports, circle_id);
         crate::events::complete(&env, circle_id);
+        crate::metrics::circle_completed(&env);
     } else {
         circle.current_cycle = cycle + 1;
         // #41: the new current cycle starts with prepaid balances applied.
@@ -476,6 +477,9 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     if circle.status == CircleStatus::Active {
         crate::storage::bump_cycle(&env, circle_id, &circle, &members);
     }
+    // #345: count this settlement and, on the configured interval, emit the
+    // metrics snapshot (after the circle's final state for this cycle).
+    crate::metrics::settlement_processed(&env, &circle.token);
 
     // ── Clear re-entrancy guard ──────────────────────────────────────────────
     env.storage().instance().remove(&guard_key);
@@ -632,6 +636,7 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
         refund_prepaid(&env, circle_id, &circle, &members, &tok, &this);
         report_completions(&rep, &this, &completion_reports, circle_id);
         crate::events::complete(&env, circle_id);
+        crate::metrics::circle_completed(&env);
     } else {
         circle.current_cycle = cycle + 1;
         // #41: the new current cycle starts with prepaid balances applied.

@@ -19,6 +19,13 @@ that contract, so storing a zero address would only fail mid-settlement.
 Deploy wiring calls this immediately after deployment — see
 [Deploy to testnet](../building/deploy.md).
 
+### `set_metrics_interval(interval: u32)` and `get_metrics() -> Metrics` (#345)
+
+Admin only (`set_metrics_interval`): publish a `metrics` event every `interval`
+settlements; `0` (the default) publishes none. `get_metrics` is a free read of
+`{ active_circles, total_circles, settlements, interval }`. See
+[Events](events.md#the-metrics-event-345).
+
 ### `set_open_circle_cap(cap)`, `set_fee(fee_bps, fee_recipient)`, `set_min_contribution(amount)`
 
 Admin-only setters. Each requires `config.admin` auth and takes effect on new

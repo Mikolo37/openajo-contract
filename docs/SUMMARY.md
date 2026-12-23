@@ -15,6 +15,8 @@
 * [Anchor deposits](design/anchor-deposits.md)
 * [Reputation](design/reputation.md)
 * [Decision: member status flags](design/member-status.md)
+* [Formal specification (TLA+)](design/formal-spec.md)
+* [Economic model](design/economic-model.md)
 * [Contract upgrades and admin transfer](design/upgrades.md)
 
 ## 📜 Contract reference

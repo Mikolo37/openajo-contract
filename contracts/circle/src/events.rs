@@ -14,6 +14,22 @@ pub struct CircleInit {
     pub reputation: Address,
 }
 
+/// Periodic protocol health snapshot (#345): one event every
+/// `metrics_interval` settlements, per the settled circle's token.
+#[contractevent(topics = ["circle", "metrics"], data_format = "vec")]
+pub struct CircleMetrics {
+    /// Token of the circle whose settlement triggered the snapshot.
+    pub token: Address,
+    /// Circles currently `Active`, across all tokens.
+    pub active_circles: u32,
+    /// Circles ever created, across all tokens.
+    pub total_circles: u32,
+    /// Settlements processed since deployment (a skipped cycle is not one).
+    pub settlements: u64,
+    /// The contract's balance of `token`: everything it escrows in it.
+    pub total_locked: i128,
+}
+
 #[contractevent(topics = ["circle", "create"], data_format = "vec")]
 pub struct CircleCreate {
     pub id: u32,
@@ -685,6 +701,25 @@ pub fn fees_withdrawn(env: &Env, recipient: &Address, amount: i128) {
     CircleFeesWithdrawn {
         recipient: recipient.clone(),
         amount,
+    }
+    .publish(env);
+}
+
+/// Emit the periodic metrics snapshot (#345).
+pub fn metrics(
+    env: &Env,
+    token: &Address,
+    active_circles: u32,
+    total_circles: u32,
+    settlements: u64,
+    total_locked: i128,
+) {
+    CircleMetrics {
+        token: token.clone(),
+        active_circles,
+        total_circles,
+        settlements,
+        total_locked,
     }
     .publish(env);
 }

@@ -76,6 +76,7 @@ extern crate std;
 
 mod errors;
 mod events;
+mod metrics;
 mod settlement;
 mod storage;
 mod types;
@@ -745,6 +746,21 @@ impl CircleContract {
         env.storage().instance().set(&DataKey::Paused, &paused);
         extend_instance(&env);
         events::paused(&env, paused);
+    }
+
+    /// Admin only: emit a `("circle", "metrics")` snapshot every `interval`
+    /// settlements (#345). `0` turns the events off (the default). Requires
+    /// `config.admin` auth.
+    pub fn set_metrics_interval(env: Env, interval: u32) {
+        let config = storage::read_config(&env);
+        config.admin.require_auth();
+        metrics::set_interval(&env, interval);
+        extend_instance(&env);
+    }
+
+    /// Anyone: the protocol counters and the configured interval (#345).
+    pub fn get_metrics(env: Env) -> metrics::Metrics {
+        metrics::read(&env)
     }
 
     /// Anyone: whether the contract is paused (#34).
@@ -2232,6 +2248,8 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
         // time and member count at activation, so an indexer can record
         // the Open -> Active transition without polling.
         events::activated(&env, circle_id, circle.started_at, members.len());
+        // #345: bump the active-circle metrics counter.
+        metrics::circle_activated(&env);
         let open_key = DataKey::OpenCircles(circle.creator.clone());
         let open_count: u32 = env.storage().persistent().get(&open_key).unwrap_or(0);
         if open_count > 0 {
@@ -2268,6 +2286,9 @@ mod test_admin_upgrade;
 mod test_views;
 
 mod test_events;
+
+#[cfg(test)]
+mod test_metrics;
 
 #[cfg(test)]
 mod test_issues_22_23_24_25;

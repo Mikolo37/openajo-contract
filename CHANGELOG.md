@@ -100,6 +100,15 @@ here without a version bump.
 
 ### Added
 
+- `circle`: `set_metrics_interval` / `get_metrics` and a `("circle", "metrics")`
+  event published every N-th settlement with active circles, total circles,
+  settlements processed and the contract's balance of the settled circle's token
+  (#345). Off until the admin sets an interval. A new event and functions are an
+  interface change; the crate version is left for the maintainers to bump.
+
+- docs: TLA+ specification of the circle lifecycle with a bounded executable
+  cross-check (#346) and an economic model of each participant role (#347).
+
 - **Interface change (0.4.2).** `circle`: a `leave` event `(circle, leave)` with
   data `(id, member)`, emitted when a member leaves an open circle (#25). Nothing
   existing changes. `circle` and `reputation` are now `0.4.2`. The indexer in
