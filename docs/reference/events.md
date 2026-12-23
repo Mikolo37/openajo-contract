@@ -38,6 +38,7 @@ Topic namespace: `circle`.
 | `leave` | `(id: u32, member: Address)` | A member leaves an open circle and takes the deposit back. A sole creator leaving cancels the circle instead and emits `cancel` |
 | `remove` | `(id: u32, member: Address)` | The creator removes a member from an open circle |
 | `start` | `id: u32` | The circle activates (fills to `size`) |
+| `circle_activated` | `(id: u32, started_at: u64, member_count: u32)` | The circle transitions `Open` → `Active` when the last member joins (#233); `started_at` is the effective start (`max(join timestamp, start_at)`) and `member_count` equals the circle's `size`. Emitted alongside `start`, which is retained for existing consumers |
 | `contrib` | `(id: u32, member: Address, cycle: u32)` | A member contributes (also emitted for the credited member of a `contribute_for`) |
 | `invite` | `(id: u32, creator: Address, member: Address)` | The creator invites an address to an invite-only circle (#38) |
 | `contrib_for` | `(id: u32, payer: Address, member: Address, cycle: u32)` | A sponsor paid a member's contribution via `contribute_for` (#40) |

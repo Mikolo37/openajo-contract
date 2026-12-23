@@ -101,6 +101,13 @@ pub struct CircleStart {
     pub id: u32,
 }
 
+#[contractevent(topics = ["circle", "circle_activated"], data_format = "vec")]
+pub struct CircleActivated {
+    pub id: u32,
+    pub started_at: u64,
+    pub member_count: u32,
+}
+
 #[contractevent(topics = ["circle", "contrib"], data_format = "vec")]
 pub struct CircleContrib {
     pub id: u32,
@@ -327,6 +334,21 @@ pub fn creator_transferred(env: &Env, id: u32, from: &Address, to: &Address) {
 
 pub fn start(env: &Env, id: u32) {
     CircleStart { id }.publish(env);
+}
+
+/// Emitted when a circle transitions `Open` -> `Active` (#233): the last
+/// member joined and `size` was reached. Carries the effective `started_at`
+/// (`max(ledger timestamp, start_at)`) and the `member_count` at activation
+/// (always equal to the circle's `size`) so an indexer can record when the
+/// circle went live without polling the circle afterwards. Emitted alongside
+/// the legacy bare-id `start` event, which is kept for existing consumers.
+pub fn activated(env: &Env, id: u32, started_at: u64, member_count: u32) {
+    CircleActivated {
+        id,
+        started_at,
+        member_count,
+    }
+    .publish(env);
 }
 
 pub fn contrib(env: &Env, id: u32, member: &Address, cycle: u32) {
