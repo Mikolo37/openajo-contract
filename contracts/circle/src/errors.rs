@@ -100,12 +100,18 @@ pub enum Error {
     CircleCountOverflow = 39,
     /// The configured early bonus pool cannot cover a reward (#359).
     BonusPoolInsufficient = 40,
+    /// `dispute_settlement` after the dispute window has closed, or on a circle
+    /// with no window (#357).
+    DisputeWindowClosed = 41,
+    /// `dispute_settlement` by a non-member, on a cycle not yet settled, or one
+    /// already disputed (#357).
+    AlreadyDisputed = 42,
 }
 
 impl Error {
     /// Every variant, in code order. A test fails if a variant is missing here,
     /// so this is the list the code table and the SDK are checked against.
-    pub const ALL: [Error; 40] = [
+    pub const ALL: [Error; 42] = [
         Error::NotInitialized,
         Error::AlreadyInitialized,
         Error::NotFound,
@@ -146,6 +152,8 @@ impl Error {
         Error::NotPendingAdmin,
         Error::CircleCountOverflow,
         Error::BonusPoolInsufficient,
+        Error::DisputeWindowClosed,
+        Error::AlreadyDisputed,
     ];
 
     /// The numeric code a failed call reports as `Error(Contract, #code)`.
@@ -204,6 +212,8 @@ impl Error {
             }
             Error::CircleCountOverflow => "the global circle counter would overflow",
             Error::BonusPoolInsufficient => "the early bonus pool cannot cover a reward",
+            Error::DisputeWindowClosed => "the dispute window has closed",
+            Error::AlreadyDisputed => "the settlement cannot be disputed",
         }
     }
 }

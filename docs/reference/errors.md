@@ -77,6 +77,8 @@ a published code breaks every consumer (see below).
 | 38 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller (#32) |
 | 39 | `CircleCountOverflow` | The global circle counter would overflow `u32` on the next `create_circle` (#353) |
 | 40 | `BonusPoolInsufficient` | An eligible early contribution cannot be rewarded because the token's bonus pool is underfunded (#359) |
+| 41 | `DisputeWindowClosed` | `dispute_settlement` after the dispute window has closed, or on a circle with no window (#357) |
+| 42 | `AlreadyDisputed` | `dispute_settlement` by a non-member, on a cycle not yet settled, or one already disputed (#357) |
 
 ## `reputation`
 

@@ -167,6 +167,9 @@ pub struct Circle {
     /// (#35). After it, anyone may `expire` a circle that is still `Open`.
     /// `None` = no deadline. Set at creation through `CircleParams`.
     pub join_deadline: Option<u64>,
+    /// Seconds after `settle_cycle` during which any member may call
+    /// `dispute_settlement`. 0 disables the dispute window entirely.
+    pub dispute_window_secs: u64,
     /// Fraction of a missed contribution taken from the member's deposit at
     /// settlement, in basis points (#228). 10 000 = the whole contribution,
     /// which is the default and the behaviour before this field existed;

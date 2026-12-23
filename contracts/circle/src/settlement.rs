@@ -517,6 +517,13 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
         settle_recipient,
     );
 
+    // Record settlement timestamp for dispute window (only when window is enabled).
+    if circle.dispute_window_secs > 0 {
+        env.storage()
+            .temporary()
+            .set(&DataKey::SettledAt(circle_id, cycle), &now);
+    }
+
     // 4) Complete when no active member is still owed a payout; otherwise
     //    advance the cycle.
     let mut done = true;

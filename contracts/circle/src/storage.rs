@@ -49,6 +49,10 @@ pub enum DataKey {
     /// bool: set while the admin has paused new funds entering (#34).
     /// Instance storage.
     Paused,
+    /// u64 ledger timestamp when cycle was settled — temporary storage, used for dispute window.
+    SettledAt(u32, u32),
+    /// bool flag — cycle has an open dispute — temporary storage.
+    Disputed(u32, u32),
     /// Penalty escalation schedule by circle — persistent storage.
     PenaltyEscalation(u32),
     /// Consecutive missed contributions by member and circle — persistent storage.

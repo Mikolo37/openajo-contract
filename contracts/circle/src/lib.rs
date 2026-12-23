@@ -547,6 +547,7 @@ impl CircleContract {
             MAX_SLASH_BPS,
             0,
             false,
+            0,
         )
     }
 
@@ -591,6 +592,7 @@ impl CircleContract {
             MAX_SLASH_BPS,
             0,
             false,
+            0,
         )
     }
 
@@ -682,6 +684,57 @@ impl CircleContract {
             circle.slash_bps,
             circle.post_payout_lock_secs,
             params.auto_renew,
+            0,
+        )
+    }
+
+    /// Creator only: open a new circle with a dispute window.
+    ///
+    /// `dispute_window_secs` is the number of seconds after `settle_cycle`
+    /// during which any member may call `dispute_settlement`. Set to 0 to
+    /// disable the dispute window.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_circle_dispute(
+        env: Env,
+        creator: Address,
+        token: Address,
+        contribution: i128,
+        deposit: i128,
+        size: u32,
+        period_secs: u64,
+        grace_secs: u64,
+        meta: Option<BytesN<32>>,
+        start_at: u64,
+        auto_settle: bool,
+        randomize_order: bool,
+        keeper_reward_bps: u32,
+        dispute_window_secs: u64,
+    ) -> u32 {
+        create_circle_inner(
+            env.clone(),
+            creator,
+            token,
+            contribution,
+            deposit,
+            size,
+            period_secs,
+            grace_secs,
+            meta,
+            start_at,
+            auto_settle,
+            randomize_order,
+            keeper_reward_bps,
+            0,
+            None,
+            None,
+            Bytes::new(&env),
+            None,
+            false,
+            None,
+            MAX_SLASH_BPS,
+            0,
+            false,
+            dispute_window_secs,
         )
     }
 
@@ -1694,6 +1747,85 @@ impl CircleContract {
         extend_instance(&env);
     }
 
+    /// Any member: flag a settled cycle as disputed during the dispute window.
+    ///
+    /// Reverts with [`Error::DisputeWindowClosed`] if the window has elapsed
+    /// or the circle has no dispute window, and with [`Error::AlreadyDisputed`]
+    /// if `disputer` has already filed a dispute for this cycle.
+    pub fn dispute_settlement(env: Env, circle_id: u32, cycle: u32, disputer: Address) {
+        disputer.require_auth();
+        // Caller must be a member.
+        if !env
+            .storage()
+            .persistent()
+            .has(&DataKey::Member(circle_id, disputer.clone()))
+        {
+            fail(
+                &env,
+                Error::NotMember,
+                "dispute_settlement",
+                Some(circle_id),
+                Some(&disputer),
+            );
+        }
+        let circle = storage::read_circle(&env, circle_id);
+        // Dispute window must be enabled.
+        if circle.dispute_window_secs == 0 {
+            fail(
+                &env,
+                Error::DisputeWindowClosed,
+                "dispute_settlement",
+                Some(circle_id),
+                Some(&disputer),
+            );
+        }
+        // The cycle must have been settled (SettledAt exists).
+        let settled_at: Option<u64> = env
+            .storage()
+            .temporary()
+            .get(&DataKey::SettledAt(circle_id, cycle));
+        let settled_at = match settled_at {
+            Some(t) => t,
+            None => fail(
+                &env,
+                Error::DisputeWindowClosed,
+                "dispute_settlement",
+                Some(circle_id),
+                Some(&disputer),
+            ),
+        };
+        // Check the window is still open.
+        let now = env.ledger().timestamp();
+        if now > settled_at.saturating_add(circle.dispute_window_secs) {
+            fail(
+                &env,
+                Error::DisputeWindowClosed,
+                "dispute_settlement",
+                Some(circle_id),
+                Some(&disputer),
+            );
+        }
+        // Guard against duplicate disputes from the same address.
+        let dispute_key = DataKey::Disputed(circle_id, cycle);
+        if env
+            .storage()
+            .temporary()
+            .get::<_, bool>(&dispute_key)
+            .unwrap_or(false)
+        {
+            fail(
+                &env,
+                Error::AlreadyDisputed,
+                "dispute_settlement",
+                Some(circle_id),
+                Some(&disputer),
+            );
+        }
+        env.storage().temporary().set(&dispute_key, &true);
+        events::disputed(&env, circle_id, cycle, &disputer);
+        extend_instance(&env);
+    }
+
     // ---- Views ------------------------------------------------------------
 
     /// Anyone: returns the full record of a circle.
@@ -2182,6 +2314,7 @@ fn create_circle_from_params(env: Env, creator: Address, params: CircleParams) -
         params.slash_bps,
         params.post_payout_lock_secs,
         false,
+        0,
     )
 }
 
@@ -2231,6 +2364,7 @@ fn create_circle_inner(
     slash_bps: u32,
     post_payout_lock_secs: u64,
     auto_renew: bool,
+    dispute_window_secs: u64,
 ) -> u32 {
     creator.require_auth();
     require_not_paused(&env);
@@ -2380,6 +2514,7 @@ fn create_circle_inner(
         join_deadline,
         slash_bps,
         post_payout_lock_secs,
+        dispute_window_secs,
     };
     storage::write_circle(&env, id, &circle);
     if auto_renew {
@@ -2736,6 +2871,9 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
 }
 
 mod test;
+
+#[cfg(test)]
+mod test_dispute;
 
 #[cfg(test)]
 mod test_issues_34_35_36_37;

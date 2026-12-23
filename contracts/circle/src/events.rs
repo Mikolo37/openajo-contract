@@ -289,6 +289,13 @@ pub struct CircleFeesWithdrawn {
     pub amount: i128,
 }
 
+#[contractevent(topics = ["circle", "disputed"], data_format = "vec")]
+pub struct CircleDisputed {
+    pub id: u32,
+    pub cycle: u32,
+    pub disputer: Address,
+}
+
 #[contractevent(topics = ["circle", "recurred"], data_format = "vec")]
 pub struct CircleRecurred {
     pub previous_id: u32,
@@ -732,6 +739,16 @@ pub fn fees_withdrawn(env: &Env, recipient: &Address, amount: i128) {
     CircleFeesWithdrawn {
         recipient: recipient.clone(),
         amount,
+    }
+    .publish(env);
+}
+
+/// Emitted when a member calls `dispute_settlement` within the dispute window (#357).
+pub fn disputed(env: &Env, id: u32, cycle: u32, disputer: &Address) {
+    CircleDisputed {
+        id,
+        cycle,
+        disputer: disputer.clone(),
     }
     .publish(env);
 }
