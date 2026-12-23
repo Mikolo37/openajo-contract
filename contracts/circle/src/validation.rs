@@ -24,6 +24,16 @@ pub fn validate_create_params(
     {
         fail(env, Error::BadParams, "validate_create_params", None, None);
     }
+    // #29: the settlement pot accumulates `contribution` once per payer, up to
+    // `size` payers, and a member escrows `deposit + contribution`. Reject
+    // parameters whose product/sum overflows `i128` at creation, so no circle
+    // can be built that would later trap forever in `settle_cycle` under
+    // release overflow checks.
+    if contribution.checked_mul(size as i128).is_none()
+        || deposit.checked_add(contribution).is_none()
+    {
+        fail(env, Error::BadParams, "validate_create_params", None, None);
+    }
 }
 
 /// Validate that a circle's whole schedule fits in a timestamp: `size`

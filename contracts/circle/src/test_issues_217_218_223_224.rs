@@ -278,8 +278,25 @@ fn cancel_emits_circle_cancelled_partial_with_counts() {
         symbol_short!("circle").into_val(&f.env),
         Symbol::new(&f.env, "circle_cancelled_partial").into_val(&f.env),
     ];
+    // #26: each refunded deposit emits a `refund` event, before the cancel
+    // and partial-cancel summary events.
+    let refund_topics: Vec<Val> = vec![
+        &f.env,
+        symbol_short!("circle").into_val(&f.env),
+        symbol_short!("refund").into_val(&f.env),
+    ];
     let expected = vec![
         &f.env,
+        (
+            f.client.address.clone(),
+            refund_topics.clone(),
+            (id, a.clone(), DEPOSIT).into_val(&f.env),
+        ),
+        (
+            f.client.address.clone(),
+            refund_topics,
+            (id, b.clone(), DEPOSIT).into_val(&f.env),
+        ),
         (f.client.address.clone(), cancel_topics, id.into_val(&f.env)),
         (
             f.client.address.clone(),

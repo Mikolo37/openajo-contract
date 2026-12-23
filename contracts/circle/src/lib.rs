@@ -1292,6 +1292,18 @@ impl CircleContract {
         events::allowlist_set(&env, enabled);
     }
 
+    /// Admin only: set `token`'s allow-list membership in one call (#28) —
+    /// `true` adds it, `false` removes it. A thin convenience wrapper over
+    /// [`add_token_allowlist`] / [`remove_token_allowlist`]; both require
+    /// `config.admin` auth, so this does too.
+    pub fn set_token_allowed(env: Env, token: Address, allowed: bool) {
+        if allowed {
+            Self::add_token_allowlist(env, token);
+        } else {
+            Self::remove_token_allowlist(env, token);
+        }
+    }
+
     /// Anyone: whether `token` is currently on the allow-list.
     pub fn is_token_allowed(env: Env, token: Address) -> bool {
         env.storage()
@@ -1827,13 +1839,11 @@ fn cancel_open_circle(env: &Env, circle_id: u32, mut circle: Circle) {
     for m in members.iter() {
         let mut state = storage::read_member(env, circle_id, &m);
         if state.deposit_remaining > 0 {
-            tok.transfer(
-                &env.current_contract_address(),
-                &m,
-                &state.deposit_remaining,
-            );
+            let amount = state.deposit_remaining;
+            tok.transfer(&env.current_contract_address(), &m, &amount);
             state.deposit_remaining = 0;
             storage::write_member(env, circle_id, &m, &state);
+            events::refund(env, circle_id, &m, amount);
             refunded_count += 1;
         }
     }
@@ -2284,6 +2294,8 @@ mod test_issues_38_39_40_41;
 
 #[cfg(test)]
 mod test_issue_344;
+#[cfg(test)]
+mod test_issues_26_27_28_29;
 #[cfg(test)]
 mod test_token_auth;
 

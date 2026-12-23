@@ -74,11 +74,15 @@ fn a_non_member_is_named_in_the_log() {
 }
 
 #[test]
-fn prepaying_an_overflowing_amount_is_a_structured_error() {
+fn an_overflowing_contribution_is_refused_at_creation() {
     let f = setup();
-    let [a, b, c] = &f.members;
-    // Deposits are small; only `contribution * cycles` is out of range.
-    let id = f.client.create_circle(
+    let a = &f.members[0];
+    // #29: a contribution whose settlement pot (`contribution * size`) would
+    // overflow i128 is refused at creation, so no circle can be built that
+    // would later trap forever in `settle_cycle`. This guard also bounds
+    // prepayment (cycles <= size), so the overflow is reported here with a
+    // structured error rather than ever reaching a raw panic downstream.
+    let result = f.client.try_create_circle(
         a,
         &f.token.address,
         &(i128::MAX / 2),
@@ -91,14 +95,10 @@ fn prepaying_an_overflowing_amount_is_a_structured_error() {
         &false,
         &0u32,
     );
-    f.client.join(&id, b);
-    f.client.join(&id, c);
-
-    let result = f.client.try_prepay_contribution(&id, a, &3);
-    assert_eq!(failed_with(result), Some(Error::Overflow));
+    assert_eq!(failed_with(result), Some(Error::BadParams));
     let log = logs(&f);
-    assert!(log.contains("prepay_contribution"), "{log}");
-    assert!(log.contains("an amount or time would overflow"), "{log}");
+    assert!(log.contains("validate_create_params"), "{log}");
+    assert!(log.contains("a parameter is invalid"), "{log}");
 }
 
 #[test]

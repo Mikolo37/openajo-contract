@@ -316,6 +316,17 @@ fn member_at_max_misses_is_exited_with_the_rest_of_their_deposit() {
                 )
                     .into_val(e)
             ),
+            // #26: each returned deposit now emits a `refund` event.
+            event(
+                &f,
+                symbol_short!("refund"),
+                (id, a.clone(), BIG_DEPOSIT).into_val(e)
+            ),
+            event(
+                &f,
+                symbol_short!("refund"),
+                (id, b.clone(), BIG_DEPOSIT).into_val(e)
+            ),
             event(&f, symbol_short!("complete"), id.into_val(e)),
         ]
     );
