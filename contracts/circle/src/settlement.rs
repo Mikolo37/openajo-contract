@@ -131,6 +131,81 @@ fn refund_prepaid(
     }
 }
 
+fn renewal_members(
+    env: &Env,
+    circle_id: u32,
+    circle: &Circle,
+    members: &Vec<Address>,
+) -> Option<Vec<Address>> {
+    if !crate::storage::auto_renew(env, circle_id) {
+        return None;
+    }
+    let mut candidates = Vec::new(env);
+    for member in members.iter() {
+        let state = crate::storage::read_member(env, circle_id, &member);
+        if state.is_active() && !crate::storage::renewal_opted_out(env, circle_id, &member) {
+            if state.deposit_remaining != circle.deposit {
+                return None;
+            }
+            candidates.push_back(member);
+        }
+    }
+    if candidates.len() >= 2 {
+        Some(candidates)
+    } else {
+        None
+    }
+}
+
+fn finish_circle(
+    env: &Env,
+    circle_id: u32,
+    circle: &mut Circle,
+    members: &Vec<Address>,
+    tok: &token::Client,
+    this: &Address,
+    now: u64,
+    reputation: &Address,
+) {
+    let renewal_members = renewal_members(env, circle_id, circle, members);
+    circle.status = CircleStatus::Completed;
+    circle.ended_at = now;
+    let rep = ReputationClient::new(env, reputation);
+    let mut completion_reports: Vec<Address> = Vec::new(env);
+    for member in members.iter() {
+        let mut state = crate::storage::read_member(env, circle_id, &member);
+        if state.is_active() {
+            let renews = renewal_members
+                .as_ref()
+                .is_some_and(|candidates| candidates.first_index_of(&member).is_some());
+            if renews {
+                // The deposit rolls into the successor circle, so it is not
+                // refunded here.
+                state.deposit_remaining = 0;
+                crate::storage::write_member(env, circle_id, &member, &state);
+            } else if state.deposit_remaining > 0 {
+                let amount = state.deposit_remaining;
+                tok.transfer(this, &member, &amount);
+                state.deposit_remaining = 0;
+                crate::storage::write_member(env, circle_id, &member, &state);
+                crate::events::refund(env, circle_id, &member, amount);
+            }
+            completion_reports.push_back(member.clone());
+        }
+    }
+    // #41: refund prepaid cycles the shortened rotation never reached.
+    refund_prepaid(env, circle_id, circle, members, tok, this);
+    // #225: one cross-contract call for the whole circle's completions.
+    report_completions(&rep, this, &completion_reports, circle_id);
+    crate::events::complete(env, circle_id);
+    crate::metrics::circle_completed(env);
+
+    if let Some(next_members) = renewal_members {
+        let next_id = crate::create_renewed_circle(env, circle_id, circle, &next_members);
+        crate::events::recurred(env, circle_id, next_id);
+    }
+}
+
 /// Settle a due cycle, optionally rewarding `keeper` from slashed funds.
 ///
 /// `keeper` is any address the caller supplies; if the circle's
@@ -440,29 +515,16 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
         }
     }
     if done {
-        circle.status = CircleStatus::Completed;
-        circle.ended_at = now;
-        let mut completion_reports: Vec<Address> = vec![&env];
-        for m in members.iter() {
-            let mut st = crate::storage::read_member(&env, circle_id, &m);
-            if st.is_active() {
-                if st.deposit_remaining > 0 {
-                    let amount = st.deposit_remaining;
-                    tok.transfer(&this, &m, &amount);
-                    st.deposit_remaining = 0;
-                    crate::storage::write_member(&env, circle_id, &m, &st);
-                    crate::events::refund(&env, circle_id, &m, amount);
-                }
-                completion_reports.push_back(m.clone());
-            }
-        }
-        // #41: refund prepaid cycles the shortened rotation never reached,
-        // so a completed circle leaves nothing escrowed.
-        refund_prepaid(&env, circle_id, &circle, &members, &tok, &this);
-        // #225: one cross-contract call for the whole circle's completions.
-        report_completions(&rep, &this, &completion_reports, circle_id);
-        crate::events::complete(&env, circle_id);
-        crate::metrics::circle_completed(&env);
+        finish_circle(
+            &env,
+            circle_id,
+            &mut circle,
+            &members,
+            &tok,
+            &this,
+            now,
+            &config.reputation,
+        );
     } else {
         circle.current_cycle = cycle + 1;
         // #41: the new current cycle starts with prepaid balances applied.
@@ -615,28 +677,16 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
             }
         }
         circle.carried_pot = 0;
-        circle.status = CircleStatus::Completed;
-        circle.ended_at = now;
-        let rep = ReputationClient::new(&env, &config.reputation);
-        let mut completion_reports: Vec<Address> = vec![&env];
-        for m in members.iter() {
-            let mut st = crate::storage::read_member(&env, circle_id, &m);
-            if st.is_active() {
-                if st.deposit_remaining > 0 {
-                    let amount = st.deposit_remaining;
-                    tok.transfer(&this, &m, &amount);
-                    st.deposit_remaining = 0;
-                    crate::storage::write_member(&env, circle_id, &m, &st);
-                    crate::events::refund(&env, circle_id, &m, amount);
-                }
-                completion_reports.push_back(m.clone());
-            }
-        }
-        // #41: refund prepaid cycles the finished rotation never reached.
-        refund_prepaid(&env, circle_id, &circle, &members, &tok, &this);
-        report_completions(&rep, &this, &completion_reports, circle_id);
-        crate::events::complete(&env, circle_id);
-        crate::metrics::circle_completed(&env);
+        finish_circle(
+            &env,
+            circle_id,
+            &mut circle,
+            &members,
+            &tok,
+            &this,
+            now,
+            &config.reputation,
+        );
     } else {
         circle.current_cycle = cycle + 1;
         // #41: the new current cycle starts with prepaid balances applied.

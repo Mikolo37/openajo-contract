@@ -75,6 +75,7 @@ a published code breaks every consumer (see below).
 | 36 | `AnchorDepositNotExpired` | `expire_anchor_deposit` before the deposit's timeout has passed (#341) |
 | 37 | `NotAdmin` | The `admin` argument to `upgrade` or `propose_admin` is not the stored admin (#30, #32) |
 | 38 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller (#32) |
+| 39 | `CircleCountOverflow` | The global circle counter would overflow `u32` on the next `create_circle` (#353) |
 
 ## `reputation`
 
@@ -92,6 +93,14 @@ a published code breaks every consumer (see below).
 | 10 | `StakeConfigured` | `configure_staking` after staking is already configured |
 | 11 | `StakeLocked` | `unstake` while the member's stake is still locked |
 | 12 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller (#32) |
+| 13 | `InvalidAttestation` | An attestation's payload or signature does not verify (#354) |
+| 14 | `AttestationExpired` | The attestation is past its expiry ledger (#354) |
+| 15 | `AttestorKeyNotSet` | No attestor public key has been configured (#354) |
+| 16 | `InvalidAttestationTtl` | The attestation lifetime is zero or out of range (#354) |
+| 17 | `InvalidTierThresholds` | The tier thresholds are not strictly increasing (#353) |
+| 18 | `SameCoMember` | A member was listed as its own co-member (#355) |
+| 19 | `SocialGraphOverflow` | The social-graph counter would overflow (#355) |
+| 20 | `SocialGraphIncomplete` | The social-graph record is missing an expected entry (#355) |
 
 ## A note for contributors
 
