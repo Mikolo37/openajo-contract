@@ -98,12 +98,14 @@ pub enum Error {
     /// The global circle counter would overflow `u32` on the next
     /// `create_circle` (#353).
     CircleCountOverflow = 39,
+    /// The configured early bonus pool cannot cover a reward (#359).
+    BonusPoolInsufficient = 40,
 }
 
 impl Error {
     /// Every variant, in code order. A test fails if a variant is missing here,
     /// so this is the list the code table and the SDK are checked against.
-    pub const ALL: [Error; 39] = [
+    pub const ALL: [Error; 40] = [
         Error::NotInitialized,
         Error::AlreadyInitialized,
         Error::NotFound,
@@ -143,6 +145,7 @@ impl Error {
         Error::NotAdmin,
         Error::NotPendingAdmin,
         Error::CircleCountOverflow,
+        Error::BonusPoolInsufficient,
     ];
 
     /// The numeric code a failed call reports as `Error(Contract, #code)`.
@@ -200,6 +203,7 @@ impl Error {
                 "there is no pending admin, or the caller is not the proposed admin"
             }
             Error::CircleCountOverflow => "the global circle counter would overflow",
+            Error::BonusPoolInsufficient => "the early bonus pool cannot cover a reward",
         }
     }
 }

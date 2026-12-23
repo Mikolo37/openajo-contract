@@ -97,10 +97,31 @@ Auth: the stored admin.
 | `fee_bps` | `u32` | Fee rate, at most `MAX_FEE_BPS` (`1_000`, 10 %); `0` (the default) disables it |
 | `fee_recipient` | `Address` | Receives the fee |
 
+### Early bonus funding
+
+`fund_bonus_pool(token, funder, amount)` adds a positive amount to the shared
+pool for that token; `funder` must authorize the transfer. A protocol treasury
+can fund the same pool. `withdraw_bonus_pool(token, recipient, amount)` lets
+the admin recover unused pool funds. An eligible contribution made strictly
+before the configured cutoff pays the bonus to the credited member; prepayments
+do not earn a bonus.
+
+### Circle templates
+
+The admin manages persistent templates with `create_template(name, params)`,
+`update_template(template_id, name, params)`, and
+`delete_template(template_id)`. Names must be non-empty valid UTF-8 of at most
+64 bytes, and the circle parameters are validated before storage. Anyone can
+inspect a single template with `get_template` or list templates with
+`get_templates(start, limit)`. A creator can call
+`create_circle_from_template(creator, template_id)` to create a circle from the
+stored `CircleParams`; ordinary creation validation and creator authorization
+still apply.
+
 ### Creating a circle
 
-All three functions escrow the creator's deposit, add the creator as the first
-member and return the new circle's `u32` id. Auth: `creator`.
+Each creation function escrows the creator's deposit, adds the creator as the
+first member and returns the new circle's `u32` id. Auth: `creator`.
 
 #### `create_circle(creator, token, contribution, deposit, size, period_secs, meta, start_at, auto_settle, randomize_order, keeper_reward_bps) -> u32`
 
@@ -141,6 +162,30 @@ basis points; `10_000` = all of it, which is what the other constructors use)
 and `post_payout_lock_secs` (how long after being paid a member must stay
 before they may `leave`; `0` = no lock).
 
+#### `create_circle_from_template(creator, template_id) -> u32`
+
+Creates a circle from a stored template's `CircleParams`. The creator still
+authorizes and funds the usual deposit, and creation-time checks still apply.
+
+#### `create_circle_with_schedule(creator, params, schedule) -> u32`
+
+Creates a circle from `CircleParams`, replacing `params.period_secs` with a
+named schedule. `schedule` is `Weekly` (604,800 seconds), `Biweekly`
+(1,209,600), `Monthly` (2,592,000), or `Custom(period_secs)`. Existing
+creation entry points continue to accept raw `period_secs`.
+
+#### `create_circle_with_escalation(creator, params, schedule) -> u32`
+
+Creates a circle with a slash schedule for missed contributions. `schedule`
+contains `base_bps`, `step_bps`, and `cap_bps`: the first consecutive miss uses
+the base fraction of the contribution, and each following miss increases it
+by the step up to the cap. A successful current-cycle contribution resets the
+member's streak. Valid rates satisfy `0 < base_bps <= cap_bps <= 10,000` and
+`step_bps > 0`. Circles created by existing entry points keep the existing
+full-contribution slash behavior.
+
+`get_penalty_escalation(circle_id)` returns the optional configured schedule.
+
 #### `create_circle_with_recurrence(creator, params) -> u32`
 
 Creates a circle from `RecurringCircleParams`, which wraps `CircleParams` and
@@ -159,6 +204,7 @@ deposits are refunded. Existing creation entry points continue to set
 | `join(circle_id, member)` | `member` | `circle_id: u32`: circle to join<br>`member: Address`: joining address | Escrows the deposit and adds the member. The last member to join starts the circle |
 | `opt_out_of_renewal(circle_id, member)` | `member` | `circle_id: u32`: the recurring circle<br>`member: Address`: opting-out member | Permanently opts out of its next renewal; callable while Active |
 | `invite(circle_id, creator, member)` | `creator` | `circle_id: u32`: circle<br>`creator: Address`: its creator<br>`member: Address`: invited address | Adds the member to the creator-managed allow-list of an invite-only circle (#38); consumed when they join |
+| `set_early_bonus(circle_id, creator, deadline_percent, bonus_bps)` | `creator` | `deadline_percent: u32`: cutoff within each cycle (1–100)<br>`bonus_bps: u32`: fraction of contribution paid as bonus (1–10,000) | Configures a bonus window while the circle is Open; eligible `contribute`/`contribute_for` calls pay the credited member from the shared token pool (#359) |
 | `leave(circle_id, member)` | `member` | `circle_id: u32`: circle to leave<br>`member: Address`: leaving member, not the creator | Refunds the deposit and removes the member |
 | `remove_member(circle_id, creator, member)` | `creator` | `circle_id: u32`: the circle<br>`creator: Address`: its creator<br>`member: Address`: member to remove, not the creator | Refunds the deposit and removes the member |
 | `cancel(circle_id, creator)` | `creator` | `circle_id: u32`: circle to cancel<br>`creator: Address`: its creator | Refunds every deposit and closes the circle |
@@ -184,6 +230,11 @@ Anyone can call these. `circle_id` is a `u32` and `member` an `Address`.
 
 | Function | Returns |
 | --- | --- |
+| `get_bonus_pool(token) -> i128` | Available bonus funds for the token |
+| `get_early_bonus(circle_id) -> Option<EarlyBonus>` | The circle's configured early window and rate |
+| `get_template(template_id) -> CircleTemplate` | A named reusable parameter set; raises `NotFound` for a missing or deleted template |
+| `get_templates(start, limit) -> Vec<(u32, CircleTemplate)>` | Up to `MAX_PAGE_SIZE` template records, skipping deleted ids |
+| `total_templates() -> u32` | Number of templates ever created |
 | `get_circle(circle_id) -> Circle` | The circle's settings and state |
 | `get_circles(start, limit) -> Vec<(u32, Circle)>` | Circles with ids from `start: u32`, at most `limit: u32` and never more than `MAX_PAGE_SIZE` (`50`). Ids are dense and cancelled circles stay in the page (status `Cancelled`), so a short page means the id range is exhausted (#236) |
 | `get_circles_paged(start, limit) -> (Vec<(u32, Circle)>, bool)` | As `get_circles`, plus `has_more`: whether more circle ids exist beyond the returned page (#236) |
@@ -219,6 +270,12 @@ Keys are the variants of `DataKey` in [`src/storage.rs`](src/storage.rs).
 | `PayoutOrder(id)` | persistent | `Vec<Address>` | Custom payout order, only if one was set |
 | `Paid(id, cycle, address)` | persistent | `bool` | The member paid for that cycle; removed when it settles |
 | `Invited(id, address)` | persistent | `bool` | The creator invited this address to the invite-only circle (#38); removed when they join |
+| `EarlyBonus(id)` | persistent | `EarlyBonus` | Optional early-contribution reward configuration (#359) |
+| `BonusPool(token)` | persistent | `i128` | Available shared bonus funds for the token (#359) |
+| `PenaltyEscalation(id)` | persistent | `PenaltyEscalation` | Optional repeat-miss slash schedule (#358) |
+| `DefaultStreak(id, address)` | persistent | `u32` | Consecutive missed contributions for that member (#358) |
+| `TemplateCount` | instance | `u32` | Number of circle templates ever created (#360) |
+| `Template(id)` | persistent | `CircleTemplate` | Admin-managed named circle parameters (#360) |
 | `RenewalOptOut(id, address)` | persistent | `bool` | Member opted out of the circle's next renewal |
 
 Writing a persistent entry extends its lifetime to about 30 days once less than
@@ -244,6 +301,7 @@ changing one is a breaking change.
 | `circle_activated` | `(id, started_at, member_count)` | The circle transitions `Open` → `Active` (#233); `started_at` is the effective start time and `member_count` equals the circle's `size` |
 | `cancel` | `id` | The creator cancels the circle |
 | `contrib` | `(id, member, cycle)` | A member pays for a cycle |
+| `bonus` | `(id, member, amount, cycle)` | An early contribution earns a bonus from the token pool (#359) |
 | `invite` | `(id, creator, member)` | The creator invites an address to an invite-only circle (#38) |
 | `contrib_for` | `(id, payer, member, cycle)` | A sponsor paid a member's contribution via `contribute_for` (#40) |
 | `prepaid` | `(id, member, cycles, amount)` | A member prepaid contributions for several cycles (#41) |

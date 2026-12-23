@@ -1,5 +1,42 @@
 use soroban_sdk::{contracttype, Address, Bytes, BytesN};
 
+/// Common payout intervals, resolved to seconds when a circle is created.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PayoutSchedule {
+    Weekly,
+    Biweekly,
+    Monthly,
+    Custom(u64),
+}
+
+/// Slash fraction applied to successive missed contributions.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PenaltyEscalation {
+    pub base_bps: u32,
+    pub step_bps: u32,
+    pub cap_bps: u32,
+}
+
+/// Early contribution reward configuration for a circle.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EarlyBonus {
+    /// Reward window cutoff as a percentage of the cycle period (1–100).
+    pub deadline_percent: u32,
+    /// Bonus as a fraction of the member's contribution (1–10,000 bps).
+    pub bonus_bps: u32,
+}
+
+/// Admin-managed named set of circle creation parameters.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CircleTemplate {
+    pub name: Bytes,
+    pub params: CircleParams,
+}
+
 #[contracttype]
 #[derive(Clone)]
 pub struct GlobalConfig {

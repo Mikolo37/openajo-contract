@@ -131,6 +131,11 @@ fn refund_prepaid(
     }
 }
 
+fn bps_amount(amount: i128, bps: u32) -> i128 {
+    let denominator = BPS_DENOMINATOR as i128;
+    (amount / denominator) * bps as i128 + (amount % denominator) * bps as i128 / denominator
+}
+
 fn renewal_members(
     env: &Env,
     circle_id: u32,
@@ -294,9 +299,9 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     let mut slashed_who: Vec<Address> = vec![&env];
     let mut slashed_amt: Vec<i128> = vec![&env];
     let mut cycle_slashed: i128 = 0;
-    // #225: members whose default is reported to `reputation` at the end of
-    // the loop, in one cross-contract call instead of one per member.
+    // #225: members who defaulted or were exited this cycle, reported in one call.
     let mut default_reports: Vec<Address> = vec![&env];
+    let penalty_escalation = crate::storage::read_penalty_escalation(&env, circle_id);
     let mut cached_states: Vec<MemberState> = vec![&env];
     for m in members.iter() {
         let st = crate::storage::read_member(&env, circle_id, &m);
@@ -330,11 +335,20 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
             payers.push_back(m.clone());
         } else {
             st.misses += 1;
-            // #228: the penalty is `slash_bps` of the missed contribution
-            // (10 000 bps = the whole of it, the pre-#228 behaviour), capped
-            // at what is left of the member's deposit.
-            let slash_due = circle.contribution * circle.slash_bps as i128 / 10_000;
-            let slash = min(st.deposit_remaining, slash_due);
+            let slash_target = if let Some(schedule) = &penalty_escalation {
+                let streak =
+                    crate::storage::read_default_streak(&env, circle_id, &m).saturating_add(1);
+                crate::storage::write_default_streak(&env, circle_id, &m, streak);
+                let rate = (u64::from(schedule.base_bps)
+                    + u64::from(schedule.step_bps).saturating_mul(u64::from(streak - 1)))
+                .min(u64::from(schedule.cap_bps)) as u32;
+                bps_amount(circle.contribution, rate)
+            } else {
+                // #227: slash the configured fraction of the missed
+                // contribution (MAX_SLASH_BPS by default = the whole amount).
+                bps_amount(circle.contribution, circle.slash_bps)
+            };
+            let slash = min(st.deposit_remaining, slash_target);
             if slash > 0 {
                 st.deposit_remaining -= slash;
                 pot += slash;
@@ -344,8 +358,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                 slashed_amt.push_back(slash);
                 crate::events::slash(&env, circle_id, &m, slash);
             }
-            if slash < slash_due {
-                // The deposit could not cover even the reduced penalty.
+            if slash < slash_target {
                 st.defaulted = true;
                 crate::events::defaulted(&env, circle_id, &m);
                 default_reports.push_back(m.clone());

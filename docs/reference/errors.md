@@ -76,6 +76,7 @@ a published code breaks every consumer (see below).
 | 37 | `NotAdmin` | The `admin` argument to `upgrade` or `propose_admin` is not the stored admin (#30, #32) |
 | 38 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller (#32) |
 | 39 | `CircleCountOverflow` | The global circle counter would overflow `u32` on the next `create_circle` (#353) |
+| 40 | `BonusPoolInsufficient` | An eligible early contribution cannot be rewarded because the token's bonus pool is underfunded (#359) |
 
 ## `reputation`
 

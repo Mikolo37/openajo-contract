@@ -4,7 +4,9 @@ use soroban_sdk::{contracttype, Address, BytesN, Env, Vec};
 use ttl_helpers::{extend_persistent, extend_persistent_long, TTL_EXTEND, TTL_THRESHOLD};
 
 use crate::errors::{fail, Error};
-use crate::types::{Circle, GlobalConfig, MemberState};
+use crate::types::{
+    Circle, CircleTemplate, EarlyBonus, GlobalConfig, MemberState, PenaltyEscalation,
+};
 
 #[contracttype]
 #[derive(Clone)]
@@ -47,6 +49,18 @@ pub enum DataKey {
     /// bool: set while the admin has paused new funds entering (#34).
     /// Instance storage.
     Paused,
+    /// Penalty escalation schedule by circle — persistent storage.
+    PenaltyEscalation(u32),
+    /// Consecutive missed contributions by member and circle — persistent storage.
+    DefaultStreak(u32, Address),
+    /// Early bonus configuration by circle — persistent storage.
+    EarlyBonus(u32),
+    /// Available early bonus pool by token — persistent storage.
+    BonusPool(Address),
+    /// Number of templates ever created — instance storage.
+    TemplateCount,
+    /// Circle template by id — persistent storage.
+    Template(u32),
     /// bool: member opted out of auto-renewal for this circle.
     RenewalOptOut(u32, Address),
     /// bool: automatically create a successor when this circle completes.
@@ -319,4 +333,93 @@ pub fn write_payout_order(env: &Env, id: u32, order: &Vec<Address>) {
     let key = DataKey::PayoutOrder(id);
     env.storage().persistent().set(&key, order);
     extend_persistent(env, &key);
+}
+
+/// Read a circle's optional penalty escalation schedule.
+pub fn read_penalty_escalation(env: &Env, id: u32) -> Option<PenaltyEscalation> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::PenaltyEscalation(id))
+}
+
+/// Write a circle's penalty escalation schedule and extend its TTL.
+pub fn write_penalty_escalation(env: &Env, id: u32, schedule: &PenaltyEscalation) {
+    let key = DataKey::PenaltyEscalation(id);
+    env.storage().persistent().set(&key, schedule);
+    extend_persistent(env, &key);
+}
+
+/// Read the consecutive missed-contribution count for a member.
+pub fn read_default_streak(env: &Env, id: u32, member: &Address) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::DefaultStreak(id, member.clone()))
+        .unwrap_or(0)
+}
+
+/// Store a non-zero missed-contribution streak and extend its TTL.
+pub fn write_default_streak(env: &Env, id: u32, member: &Address, streak: u32) {
+    let key = DataKey::DefaultStreak(id, member.clone());
+    if streak == 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &streak);
+        extend_persistent(env, &key);
+    }
+}
+
+/// Read a circle's optional early bonus configuration.
+pub fn read_early_bonus(env: &Env, id: u32) -> Option<EarlyBonus> {
+    env.storage().persistent().get(&DataKey::EarlyBonus(id))
+}
+
+/// Write a circle's early bonus configuration and extend its TTL.
+pub fn write_early_bonus(env: &Env, id: u32, bonus: &EarlyBonus) {
+    let key = DataKey::EarlyBonus(id);
+    env.storage().persistent().set(&key, bonus);
+    extend_persistent(env, &key);
+}
+
+/// Read the available early bonus pool for a token.
+pub fn read_bonus_pool(env: &Env, token: &Address) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::BonusPool(token.clone()))
+        .unwrap_or(0)
+}
+
+/// Set the available early bonus pool for a token and extend its TTL.
+pub fn write_bonus_pool(env: &Env, token: &Address, amount: i128) {
+    let key = DataKey::BonusPool(token.clone());
+    if amount == 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &amount);
+        extend_persistent(env, &key);
+    }
+}
+
+/// Read a template or raise `NotFound`.
+pub fn read_template(env: &Env, id: u32) -> CircleTemplate {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Template(id))
+        .unwrap_or_else(|| fail(env, Error::NotFound, "read_template", None, None))
+}
+
+/// Whether a template entry exists.
+pub fn has_template(env: &Env, id: u32) -> bool {
+    env.storage().persistent().has(&DataKey::Template(id))
+}
+
+/// Write a template and extend its TTL.
+pub fn write_template(env: &Env, id: u32, template: &CircleTemplate) {
+    let key = DataKey::Template(id);
+    env.storage().persistent().set(&key, template);
+    extend_persistent(env, &key);
+}
+
+/// Delete a template entry.
+pub fn remove_template(env: &Env, id: u32) {
+    env.storage().persistent().remove(&DataKey::Template(id));
 }
