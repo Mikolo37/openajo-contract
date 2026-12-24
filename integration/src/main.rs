@@ -170,17 +170,21 @@ fn run() -> Result<(), String> {
         &admin,
         "--reporter",
         &circle_id,
-        "--authorized",
+        "--allowed",
         "true",
     ])?;
 
     // --- Deploy a SAC token for USDC-equivalent ------------------------------
+    // Issue the classic asset from the funded admin account; a hard-coded
+    // issuer key is fragile (and the previous one was malformed, yielding an
+    // empty token id that broke every later call).
+    let asset = format!("INTEG:{admin}");
     let token_id = stellar(&[
         "contract",
         "asset",
         "deploy",
         "--asset",
-        "INTEG:GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+        &asset,
         "--source",
         "integ-admin",
         "--network",
@@ -193,7 +197,7 @@ fn run() -> Result<(), String> {
             "asset",
             "id",
             "--asset",
-            "INTEG:GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            &asset,
             "--network",
             NETWORK,
         ])
@@ -201,7 +205,22 @@ fn run() -> Result<(), String> {
     });
     println!("token: {token_id}");
 
-    // Mint 10_000 units to each member.
+    // Establish a trustline for each member, then mint 10_000 units to each.
+    // A classic asset can only be held by an account that trusts it; without
+    // the trustline the SAC `mint` aborts with TrustlineMissing (Contract #13).
+    for name in ["integ-member-a", "integ-member-b"] {
+        stellar(&[
+            "tx",
+            "new",
+            "change-trust",
+            "--line",
+            &asset,
+            "--source",
+            name,
+            "--network",
+            NETWORK,
+        ])?;
+    }
     for addr in [&member_a, &member_b] {
         stellar(&[
             "contract",
