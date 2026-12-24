@@ -90,12 +90,16 @@ use storage::DataKey;
 use ttl_helpers::{extend_instance, extend_persistent};
 use types::{
     AnchorDeposit, AnchorDepositStatus, Circle, CircleParams, CircleStatus, CircleTemplate,
-    EarlyBonus, GlobalConfig, MemberState, PayoutSchedule, PenaltyEscalation,
+    EarlyBonus, GlobalConfig, MemberState, MemberStats, PayoutSchedule, PenaltyEscalation,
     RecurringCircleParams, ReputationRecord,
 };
 
 /// Maximum number of circles returned by `get_circles` per call.
 pub const MAX_PAGE_SIZE: u32 = 50;
+
+/// Time (in seconds) the admin must wait after a full-default stall before
+/// calling `resume_circle`. 24 hours.
+pub const RESUME_TIMELOCK_SECS: u64 = 86_400;
 
 /// Canonical Stellar strkey of the all-zero contract address (`CAAA…BSC4`
 /// with a zero 32-byte payload), used by [`is_zero_address`] (#234).
@@ -209,6 +213,7 @@ impl CircleContract {
         if is_zero_address(&env, &reputation) {
             fail(&env, Error::BadParams, "initialize", None, None);
         }
+        admin.require_auth();
         env.storage().instance().set(
             &DataKey::Config,
             &GlobalConfig {
@@ -217,6 +222,7 @@ impl CircleContract {
                 open_circle_cap: u32::MAX,
                 fee_bps: 0,
                 fee_recipient: admin.clone(),
+                referral_bps: 0,
                 min_contribution: 0,
                 creation_fee: 0,
                 creation_fee_token: None,
@@ -741,12 +747,12 @@ impl CircleContract {
     /// Member only: join an Open circle, escrowing the deposit. Activates the
     /// circle when it reaches `size`.
     pub fn join(env: Env, circle_id: u32, member: Address) {
-        join_circle_inner(env, circle_id, member, None);
+        join_circle_inner(env, circle_id, member, None, None);
     }
 
     /// Member only: join an Open circle, supplying an invite code when required.
     pub fn join_circle(env: Env, circle_id: u32, member: Address, invite_code: Option<BytesN<32>>) {
-        join_circle_inner(env, circle_id, member, invite_code);
+        join_circle_inner(env, circle_id, member, invite_code, None);
     }
 
     /// Member only: opt out of the next automatic renewal while the circle is
@@ -858,6 +864,12 @@ impl CircleContract {
     /// that were never invited or have already joined on their invitation.
     pub fn is_invited(env: Env, circle_id: u32, member: Address) -> bool {
         storage::is_invited(&env, circle_id, &member)
+    }
+
+    /// Like `join` but records `referrer` in the member's state for referral
+    /// payouts during settlement (#272).
+    pub fn join_with_referrer(env: Env, circle_id: u32, member: Address, referrer: Address) {
+        join_circle_inner(env, circle_id, member, None, Some(referrer));
     }
 
     /// Member only, not the creator: exit the circle and reclaim what is left
@@ -1604,6 +1616,15 @@ impl CircleContract {
         extend_instance(&env);
     }
 
+    /// Admin only: set the referral basis points (0 = disable referrals).
+    pub fn set_referral_bps(env: Env, referral_bps: u32) {
+        let mut config: GlobalConfig = storage::read_config(&env);
+        config.admin.require_auth();
+        config.referral_bps = referral_bps;
+        env.storage().instance().set(&DataKey::Config, &config);
+        extend_instance(&env);
+    }
+
     // ---- Token allow-list (#260) ------------------------------------------
 
     /// Admin only: add `token` to the allow-list. Idempotent. Requires
@@ -2111,6 +2132,180 @@ impl CircleContract {
         pot
     }
 
+    // ---- Issue #273: member lifetime stats --------------------------------
+
+    /// Returns the lifetime statistics for `member`: how many circles they have
+    /// joined, completed without defaulting, and been marked defaulted in.
+    ///
+    /// The stats are maintained in an O(1) per-address index that is updated at
+    /// join time and at settlement. A new address with no history returns all
+    /// zeros.
+    pub fn get_member_stats(env: Env, member: Address) -> MemberStats {
+        storage::read_member_stats(&env, &member)
+    }
+
+    // ---- Issue #268: Recoverable circles ----------------------------------
+
+    /// Admin only: resume a stalled circle after the 24 h time-lock.
+    ///
+    /// A circle enters `Stalled` status when every remaining active member
+    /// defaults in a single cycle. After 24 hours the admin may call this to
+    /// reset status to `Active` so contributions for the next cycle can begin.
+    pub fn resume_circle(env: Env, circle_id: u32) {
+        let config: GlobalConfig = storage::read_config(&env);
+        config.admin.require_auth();
+        let mut circle = storage::read_circle(&env, circle_id);
+        if circle.status != CircleStatus::Stalled {
+            fail(
+                &env,
+                Error::BadStatus,
+                "resume_circle",
+                Some(circle_id),
+                None,
+            );
+        }
+        let stalled_at = circle.full_default_at.unwrap_or(0);
+        let now = env.ledger().timestamp();
+        if now < stalled_at.saturating_add(RESUME_TIMELOCK_SECS) {
+            fail(
+                &env,
+                Error::TimeLockActive,
+                "resume_circle",
+                Some(circle_id),
+                None,
+            );
+        }
+        circle.status = CircleStatus::Active;
+        circle.current_cycle += 1;
+        storage::write_circle(&env, circle_id, &circle);
+        extend_instance(&env);
+        events::resume(&env, circle_id, &config.admin);
+    }
+
+    // ---- Issue #269: Transfer circle membership ---------------------------
+
+    /// Transfer membership from the caller to `new_member`. Both the current
+    /// member and the new member must authorise. The new member takes the
+    /// caller's payout slot and deposit balance; they must not already be
+    /// a member of the circle. Only allowed while the circle is Active and
+    /// the current member has not yet received their payout.
+    pub fn transfer_membership(env: Env, circle_id: u32, old_member: Address, new_member: Address) {
+        old_member.require_auth();
+        new_member.require_auth();
+        let circle = storage::read_circle(&env, circle_id);
+        validation::validate_circle_active(&circle, circle_id, &env);
+        let mut members = storage::read_members(&env, circle_id);
+        // new_member must not already be in the circle.
+        if members.contains(&new_member) {
+            fail(
+                &env,
+                Error::AlreadyMember,
+                "transfer_membership",
+                Some(circle_id),
+                Some(&new_member),
+            );
+        }
+        let state = storage::read_member(&env, circle_id, &old_member);
+        if state.received {
+            fail(
+                &env,
+                Error::BadStatus,
+                "transfer_membership",
+                Some(circle_id),
+                Some(&old_member),
+            );
+        }
+        // Replace old_member's slot in the members Vec.
+        let idx = match members.first_index_of(&old_member) {
+            Some(i) => i,
+            None => fail(
+                &env,
+                Error::NotMember,
+                "transfer_membership",
+                Some(circle_id),
+                Some(&old_member),
+            ),
+        };
+        members.set(idx, new_member.clone());
+        storage::write_members(&env, circle_id, &members);
+        // Move the MemberState to the new member's key.
+        storage::write_member(&env, circle_id, &new_member, &state);
+        env.storage()
+            .persistent()
+            .remove(&DataKey::Member(circle_id, old_member.clone()));
+        extend_instance(&env);
+        events::transfer_member(&env, circle_id, &old_member, &new_member);
+    }
+
+    // ---- Issue #270: Delegate contribution --------------------------------
+
+    /// Member only: approve `delegate` to call `contribute_for` on your behalf
+    /// in this circle. Auth from the approving member is required.
+    pub fn approve_delegate(env: Env, circle_id: u32, member: Address, delegate: Address) {
+        member.require_auth();
+        // Ensure the member is actually in the circle.
+        let _ = storage::read_member(&env, circle_id, &member);
+        let key = DataKey::DelegateApproval(circle_id, member.clone(), delegate.clone());
+        env.storage().persistent().set(&key, &true);
+        extend_persistent(&env, &key);
+        extend_instance(&env);
+    }
+
+    /// Pay the current cycle's contribution on behalf of `on_behalf_of`.
+    /// The caller (`payer`) transfers the funds; the payment is recorded
+    /// against `on_behalf_of`. Requires a prior `approve_delegate` from
+    /// `on_behalf_of` or that `payer == on_behalf_of`.
+    ///
+    /// Distinct from `contribute_for` (#40), which lets any payer sponsor
+    /// any member without prior approval; this delegate-gated path is for
+    /// callers who want that restriction.
+    pub fn contribute_for_delegate(
+        env: Env,
+        circle_id: u32,
+        payer: Address,
+        on_behalf_of: Address,
+    ) {
+        payer.require_auth();
+        if payer != on_behalf_of {
+            let approval_key =
+                DataKey::DelegateApproval(circle_id, on_behalf_of.clone(), payer.clone());
+            let approved: bool = env
+                .storage()
+                .persistent()
+                .get(&approval_key)
+                .unwrap_or(false);
+            if !approved {
+                fail(
+                    &env,
+                    Error::NotDelegate,
+                    "contribute_for_delegate",
+                    Some(circle_id),
+                    Some(&payer),
+                );
+            }
+        }
+        let circle = storage::read_circle(&env, circle_id);
+        validation::validate_circle_active(&circle, circle_id, &env);
+        if env.ledger().timestamp() < circle.started_at {
+            fail(
+                &env,
+                Error::NotStarted,
+                "contribute_for_delegate",
+                Some(circle_id),
+                Some(&on_behalf_of),
+            );
+        }
+        let state = storage::read_member(&env, circle_id, &on_behalf_of);
+        validation::validate_active_member(&state, circle_id, &on_behalf_of, &env);
+        let key = DataKey::Paid(circle_id, circle.current_cycle, on_behalf_of.clone());
+        let paid = env.storage().temporary().get(&key).unwrap_or(false);
+        validation::validate_not_paid(paid, circle_id, &on_behalf_of, &env);
+        let this = env.current_contract_address();
+        token::Client::new(&env, &circle.token).transfer(&payer, &this, &circle.contribution);
+        env.storage().temporary().set(&key, &true);
+        events::delegate_contrib(&env, circle_id, &payer, &on_behalf_of, circle.current_cycle);
+    }
+
     /// Testing only (#238): assert the economic balance invariant for every
     /// circle/tokens pair escrowed by this contract:
     ///
@@ -2378,6 +2573,7 @@ fn create_circle_inner(
         );
     }
     validation::validate_create_params(contribution, deposit, size, period_secs, &env);
+    validation::validate_token_sep41(&env, &token);
     validation::validate_cycle_span(size, period_secs, &env);
     validation::validate_circle_metadata(&name, &description, &env);
 
@@ -2512,6 +2708,9 @@ fn create_circle_inner(
         invite_hash: None,
         carried_pot: 0,
         join_deadline,
+        pot_per_cycle: 0,
+        full_default_at: None,
+        parent_circle_id: None,
         slash_bps,
         post_payout_lock_secs,
         dispute_window_secs,
@@ -2522,6 +2721,9 @@ fn create_circle_inner(
     }
     storage::write_members(&env, id, &vec![&env, creator.clone()]);
     storage::write_member(&env, id, &creator, &MemberState::new(deposit));
+    let mut creator_stats = storage::read_member_stats(&env, &creator);
+    creator_stats.circles_joined += 1;
+    storage::write_member_stats(&env, &creator, &creator_stats);
     env.storage().instance().set(&DataKey::Count, &(id + 1));
     env.storage().persistent().set(&open_key, &(open_count + 1));
     extend_persistent(&env, &open_key);
@@ -2716,7 +2918,13 @@ fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, o
     }
 }
 
-fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Option<BytesN<32>>) {
+fn join_circle_inner(
+    env: Env,
+    circle_id: u32,
+    member: Address,
+    invite_code: Option<BytesN<32>>,
+    referrer: Option<Address>,
+) {
     member.require_auth();
     require_not_paused(&env);
     extend_instance(&env);
@@ -2828,7 +3036,14 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
     );
     members.push_back(member.clone());
     storage::write_members(&env, circle_id, &members);
-    storage::write_member(&env, circle_id, &member, &MemberState::new(circle.deposit));
+    let member_state = match referrer {
+        Some(referrer) => MemberState::new_with_referrer(circle.deposit, referrer),
+        None => MemberState::new(circle.deposit),
+    };
+    storage::write_member(&env, circle_id, &member, &member_state);
+    let mut join_stats = storage::read_member_stats(&env, &member);
+    join_stats.circles_joined += 1;
+    storage::write_member_stats(&env, &member, &join_stats);
     events::join(&env, circle_id, &member);
 
     if members.len() == circle.size {

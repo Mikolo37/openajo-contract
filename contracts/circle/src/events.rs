@@ -296,6 +296,27 @@ pub struct CircleDisputed {
     pub disputer: Address,
 }
 
+#[contractevent(topics = ["circle", "resume"], data_format = "vec")]
+pub struct CircleResumed {
+    pub id: u32,
+    pub admin: Address,
+}
+
+#[contractevent(topics = ["circle", "xfermem"], data_format = "vec")]
+pub struct CircleMemberTransferred {
+    pub id: u32,
+    pub old_member: Address,
+    pub new_member: Address,
+}
+
+#[contractevent(topics = ["circle", "delcont"], data_format = "vec")]
+pub struct CircleDelegateContribution {
+    pub id: u32,
+    pub payer: Address,
+    pub on_behalf_of: Address,
+    pub cycle: u32,
+}
+
 #[contractevent(topics = ["circle", "recurred"], data_format = "vec")]
 pub struct CircleRecurred {
     pub previous_id: u32,
@@ -739,6 +760,36 @@ pub fn fees_withdrawn(env: &Env, recipient: &Address, amount: i128) {
     CircleFeesWithdrawn {
         recipient: recipient.clone(),
         amount,
+    }
+    .publish(env);
+}
+
+/// Emitted when the admin resumes a stalled circle after the time-lock (#273).
+pub fn resume(env: &Env, id: u32, admin: &Address) {
+    CircleResumed {
+        id,
+        admin: admin.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when a member transfers their membership to another address (#270).
+pub fn transfer_member(env: &Env, id: u32, old_member: &Address, new_member: &Address) {
+    CircleMemberTransferred {
+        id,
+        old_member: old_member.clone(),
+        new_member: new_member.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when an approved delegate contributes on a member's behalf (#274).
+pub fn delegate_contrib(env: &Env, id: u32, payer: &Address, on_behalf_of: &Address, cycle: u32) {
+    CircleDelegateContribution {
+        id,
+        payer: payer.clone(),
+        on_behalf_of: on_behalf_of.clone(),
+        cycle,
     }
     .publish(env);
 }

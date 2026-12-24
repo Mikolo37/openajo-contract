@@ -341,6 +341,7 @@ fn member_at_max_misses_is_exited_with_the_rest_of_their_deposit() {
             misses: 2,
             exited: true,
             prepaid_cycles: 0,
+            referrer: None,
             received_at: 0,
         }
     );

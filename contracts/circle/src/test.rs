@@ -2527,6 +2527,7 @@ fn member_state(deposit_remaining: i128, received: bool, defaulted: bool) -> Mem
         misses: 0,
         exited: false,
         prepaid_cycles: 0,
+        referrer: None,
         received_at: 0,
     }
 }

@@ -188,6 +188,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             misses: 0,
             exited: false,
             prepaid_cycles: 0,
+            referrer: None,
             received_at: 0,
         }
     );
@@ -214,6 +215,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             misses: 2,
             exited: false,
             prepaid_cycles: 0,
+            referrer: None,
             received_at: 0,
         }
     );
@@ -234,6 +236,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             misses: 0,
             exited: false,
             prepaid_cycles: 0,
+            referrer: None,
             received_at: 0,
         }
     );
@@ -260,6 +263,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
                 misses: 0,
                 exited: false,
                 prepaid_cycles: 0,
+                referrer: None,
                 received_at: if m == c { c_paid_in_b } else { b_paid_in_b },
             }
         );

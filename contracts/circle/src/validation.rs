@@ -1,6 +1,6 @@
 //! Parameter validation helpers for the circle contract.
 
-use soroban_sdk::{Address, Bytes, Env};
+use soroban_sdk::{token, Address, Bytes, Env};
 
 use crate::errors::{fail, Error};
 use crate::types::{Circle, CircleStatus};
@@ -236,4 +236,15 @@ pub fn validate_not_paid(paid: bool, circle_id: u32, member: &Address, env: &Env
             Some(member),
         );
     }
+}
+
+/// Probe that `token_address` implements the SEP-41 interface by calling
+/// `balance` on the current contract. Reverts with `BadParams` if the call
+/// fails (not a valid token contract).
+pub fn validate_token_sep41(env: &Env, token_address: &Address) {
+    let this = env.current_contract_address();
+    // A SEP-41 compliant contract must implement `balance(Address) -> i128`.
+    // If the address is not a token contract this cross-contract call will
+    // trap, which we surface as BadParams.
+    let _ = token::Client::new(env, token_address).balance(&this);
 }

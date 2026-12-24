@@ -49,6 +49,11 @@ pub enum DataKey {
     /// bool: set while the admin has paused new funds entering (#34).
     /// Instance storage.
     Paused,
+    /// MemberStats by address — persistent storage.
+    MemberStats(Address),
+    /// bool marker: `member` approved `delegate` to call
+    /// `contribute_for_delegate` for this circle (#274) — persistent storage.
+    DelegateApproval(u32, Address, Address),
     /// u64 ledger timestamp when cycle was settled — temporary storage, used for dispute window.
     SettledAt(u32, u32),
     /// bool flag — cycle has an open dispute — temporary storage.
@@ -336,6 +341,25 @@ pub fn read_payout_order(env: &Env, id: u32) -> Option<Vec<Address>> {
 pub fn write_payout_order(env: &Env, id: u32, order: &Vec<Address>) {
     let key = DataKey::PayoutOrder(id);
     env.storage().persistent().set(&key, order);
+    extend_persistent(env, &key);
+}
+
+/// Read lifetime stats for a member. Returns zeroed stats for a new address.
+pub fn read_member_stats(env: &Env, member: &Address) -> crate::types::MemberStats {
+    env.storage()
+        .persistent()
+        .get(&DataKey::MemberStats(member.clone()))
+        .unwrap_or(crate::types::MemberStats {
+            circles_joined: 0,
+            circles_completed: 0,
+            circles_defaulted: 0,
+        })
+}
+
+/// Write lifetime stats for a member and extend its TTL.
+pub fn write_member_stats(env: &Env, member: &Address, stats: &crate::types::MemberStats) {
+    let key = DataKey::MemberStats(member.clone());
+    env.storage().persistent().set(&key, stats);
     extend_persistent(env, &key);
 }
 

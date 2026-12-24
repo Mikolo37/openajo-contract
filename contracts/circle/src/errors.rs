@@ -106,12 +106,17 @@ pub enum Error {
     /// `dispute_settlement` by a non-member, on a cycle not yet settled, or one
     /// already disputed (#357).
     AlreadyDisputed = 42,
+    /// `resume_circle` called before the recovery time-lock has elapsed (#273).
+    TimeLockActive = 43,
+    /// `contribute_for_delegate` called by an address without a prior
+    /// `approve_delegate` approval from the member it pays for (#274).
+    NotDelegate = 44,
 }
 
 impl Error {
     /// Every variant, in code order. A test fails if a variant is missing here,
     /// so this is the list the code table and the SDK are checked against.
-    pub const ALL: [Error; 42] = [
+    pub const ALL: [Error; 44] = [
         Error::NotInitialized,
         Error::AlreadyInitialized,
         Error::NotFound,
@@ -154,6 +159,8 @@ impl Error {
         Error::BonusPoolInsufficient,
         Error::DisputeWindowClosed,
         Error::AlreadyDisputed,
+        Error::TimeLockActive,
+        Error::NotDelegate,
     ];
 
     /// The numeric code a failed call reports as `Error(Contract, #code)`.
@@ -214,6 +221,8 @@ impl Error {
             Error::BonusPoolInsufficient => "the early bonus pool cannot cover a reward",
             Error::DisputeWindowClosed => "the dispute window has closed",
             Error::AlreadyDisputed => "the settlement cannot be disputed",
+            Error::TimeLockActive => "the recovery time-lock has not elapsed",
+            Error::NotDelegate => "the caller is not an approved delegate for this member",
         }
     }
 }

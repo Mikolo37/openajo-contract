@@ -53,7 +53,7 @@ jobs:
       # 136 bytes under the previous budget). Reputation, at 17650, stays.
       # Also covers #245's doc-comment growth (main measured 66092, under the
       # old 65536 budget), since both land on top of each other here.
-      CIRCLE_WASM_BUDGET: "110592"
+      CIRCLE_WASM_BUDGET: "118784"
       # Weighted outcomes and token staking (#351, #352) measured 16162
       # bytes with stellar contract build. Keep about 15% headroom.
       # Raised for admin-gated upgrade + two-step admin transfer (#30-#33),
@@ -207,6 +207,37 @@ jobs:
       # keeps an accidental `S...` secret out of history.
       - name: Scan full history
         run: gitleaks git --redact --verbose --exit-code 1 .
+
+  deny:
+    name: License check
+    runs-on: ubuntu-latest
+    env:
+      CARGO_DENY_VERSION: "0.16.4"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-deny
+          key: ${{ runner.os }}-deny-${{ env.CARGO_DENY_VERSION }}
+
+      - name: Install cargo-deny
+        run: |
+          command -v cargo-deny >/dev/null \
+            || cargo install cargo-deny --locked --version "$CARGO_DENY_VERSION"
+          cargo deny --version
+
+      - name: Check licenses
+        run: cargo deny check licenses
 
   advisories:
     name: Cargo advisories

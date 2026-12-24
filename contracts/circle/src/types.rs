@@ -47,6 +47,9 @@ pub struct GlobalConfig {
     pub fee_bps: u32,
     /// Recipient of the protocol fee. Only meaningful when fee_bps > 0.
     pub fee_recipient: Address,
+    /// Fraction of a member's payout sent to their referrer, in basis points.
+    /// 0 = referral program disabled.
+    pub referral_bps: u32,
     /// Smallest `contribution` `create_circle` accepts, raw token units.
     /// 0 = no floor (the initialization default). Set by the admin with
     /// `set_min_contribution`.
@@ -62,24 +65,37 @@ pub struct GlobalConfig {
     pub creation_fee_token: Option<Address>,
 }
 
-/// Lifecycle state of a circle.
+/// The lifecycle state of a circle.
+///
+/// ## State machine
 ///
 /// ```text
-/// ┌──────┐  last member joins   ┌────────┐
-/// │ Open │ ───────────────────► │ Active │
-/// └──────┘                      └────────┘
-///    │                               │
-///    │ creator cancels               │ all members received
-///    │ (before activation)           │ (or defaulted / exited)
-///    ▼                               ▼
-/// ┌───────────┐              ┌───────────┐
-/// │ Cancelled │              │ Completed │
-/// └───────────┘              └───────────┘
+///              join() fills size
+///   Open  ───────────────────────►  Active
+///     │                               │
+///     │  cancel()                     │  settle_cycle() (all cycles done)
+///     │  (by creator while Open)      ▼
+///     └──────────────────────────►  Completed
+///                                     ▲
+///                              Active │  cancel()
+///                                     │  (by creator while Active,
+///                                     │   or last member defaults)
+///                              Cancelled
 /// ```
 ///
-/// Terminal states: `Completed` and `Cancelled`. An `Active` circle that
-/// reaches `Completed` has run all its cycles; deposits are returned and
-/// reputation is updated for each member.
+/// Valid transitions and the entry points that trigger them:
+///
+/// | From | To | Entry point |
+/// |------|-----|------------|
+/// | `Open` | `Active` | `join` — when the last required member joins |
+/// | `Open` | `Cancelled` | `cancel` — creator cancels before activation |
+/// | `Active` | `Completed` | `settle_cycle` — all cycles settled |
+/// | `Active` | `Stalled` | `settle_cycle` — full-default: every remaining member defaulted in one cycle |
+/// | `Stalled` | `Active` | `resume_circle` — admin override after 24 h time-lock |
+/// | `Active` | `Cancelled` | `cancel` — creator cancels; or the final `settle_cycle` leaves no eligible recipient |
+///
+/// Once in `Completed` or `Cancelled` the circle is terminal; no further
+/// state changes are possible.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CircleStatus {
@@ -91,6 +107,9 @@ pub enum CircleStatus {
     Completed,
     /// Creator cancelled before activation. Deposits refunded.
     Cancelled,
+    /// Every remaining active member defaulted in a single cycle. The circle
+    /// is paused until an admin calls `resume_circle` after the 24 h time-lock.
+    Stalled,
 }
 
 #[contracttype]
@@ -167,6 +186,14 @@ pub struct Circle {
     /// (#35). After it, anyone may `expire` a circle that is still `Open`.
     /// `None` = no deadline. Set at creation through `CircleParams`.
     pub join_deadline: Option<u64>,
+    /// Cached full pot size for a cycle with no defaults. Updated on default.
+    pub pot_per_cycle: i128,
+    /// Ledger timestamp when the circle entered `Stalled` status due to a
+    /// full-default event. `None` while the circle has never stalled.
+    pub full_default_at: Option<u64>,
+    /// Optional parent circle id linking this child to a group circle.
+    /// `None` for standalone circles.
+    pub parent_circle_id: Option<u32>,
     /// Seconds after `settle_cycle` during which any member may call
     /// `dispute_settlement`. 0 disables the dispute window entirely.
     pub dispute_window_secs: u64,
@@ -286,6 +313,8 @@ pub struct MemberState {
     /// current cycle. Whatever is left when a circle completes early is
     /// refunded at completion.
     pub prepaid_cycles: u32,
+    /// Optional referrer address stored at join time for referral payouts.
+    pub referrer: Option<Address>,
     /// Ledger timestamp when this member's turn was consumed — when they
     /// were paid the pot, or when `force_skip_cycle` forfeited their turn
     /// (#227). 0 while `received` is false. The circle's
@@ -317,6 +346,22 @@ impl MemberState {
             misses: 0,
             exited: false,
             prepaid_cycles: 0,
+            referrer: None,
+            received_at: 0,
+        }
+    }
+
+    /// State of a member who joined with `deposit` escrowed and a `referrer`
+    /// recorded for referral payouts (#272).
+    pub fn new_with_referrer(deposit: i128, referrer: Address) -> Self {
+        Self {
+            deposit_remaining: deposit,
+            received: false,
+            defaulted: false,
+            misses: 0,
+            exited: false,
+            prepaid_cycles: 0,
+            referrer: Some(referrer),
             received_at: 0,
         }
     }
@@ -326,4 +371,17 @@ impl MemberState {
     pub fn is_active(&self) -> bool {
         !self.defaulted && !self.exited
     }
+}
+
+/// Lifetime statistics for a member address, indexed per address so the
+/// view is O(1). Updated on join, default, and circle completion.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberStats {
+    /// Total circles this address has ever joined (including as creator).
+    pub circles_joined: u32,
+    /// Circles that completed normally while this member was active (not defaulted).
+    pub circles_completed: u32,
+    /// Circles where this member was marked defaulted.
+    pub circles_defaulted: u32,
 }

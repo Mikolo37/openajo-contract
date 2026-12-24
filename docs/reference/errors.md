@@ -79,6 +79,8 @@ a published code breaks every consumer (see below).
 | 40 | `BonusPoolInsufficient` | An eligible early contribution cannot be rewarded because the token's bonus pool is underfunded (#359) |
 | 41 | `DisputeWindowClosed` | `dispute_settlement` after the dispute window has closed, or on a circle with no window (#357) |
 | 42 | `AlreadyDisputed` | `dispute_settlement` by a non-member, on a cycle not yet settled, or one already disputed (#357) |
+| 43 | `TimeLockActive` | `resume_circle` called before the recovery time-lock has elapsed (#273) |
+| 44 | `NotDelegate` | `contribute_for_delegate` called by an address without a prior `approve_delegate` approval (#274) |
 
 ## `reputation`
 

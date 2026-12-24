@@ -362,6 +362,9 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                 st.defaulted = true;
                 crate::events::defaulted(&env, circle_id, &m);
                 default_reports.push_back(m.clone());
+                let mut stats = crate::storage::read_member_stats(&env, &m);
+                stats.circles_defaulted += 1;
+                crate::storage::write_member_stats(&env, &m, &stats);
             } else if circle.max_misses > 0 && st.misses >= circle.max_misses {
                 // Reached the circle's miss limit with deposit left: exit the
                 // member after this cycle's slash and return the rest of the
@@ -375,6 +378,9 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                 st.exited = true;
                 crate::events::exited(&env, circle_id, &m, refund);
                 default_reports.push_back(m.clone());
+                let mut stats = crate::storage::read_member_stats(&env, &m);
+                stats.circles_defaulted += 1;
+                crate::storage::write_member_stats(&env, &m, &stats);
             }
             crate::storage::write_member(&env, circle_id, &m, &st);
         }
@@ -535,6 +541,16 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
         }
     }
     if done {
+        // #272: bump lifetime completion stats for every member who finished
+        // the rotation, mirroring the batched completion reports below.
+        for m in members.iter() {
+            let st = crate::storage::read_member(&env, circle_id, &m);
+            if st.is_active() {
+                let mut stats = crate::storage::read_member_stats(&env, &m);
+                stats.circles_completed += 1;
+                crate::storage::write_member_stats(&env, &m, &stats);
+            }
+        }
         finish_circle(
             &env,
             circle_id,
@@ -697,6 +713,16 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
             }
         }
         circle.carried_pot = 0;
+        // #272: bump lifetime completion stats for every member who finished
+        // the rotation, mirroring the batched completion reports below.
+        for m in members.iter() {
+            let st = crate::storage::read_member(&env, circle_id, &m);
+            if st.is_active() {
+                let mut stats = crate::storage::read_member_stats(&env, &m);
+                stats.circles_completed += 1;
+                crate::storage::write_member_stats(&env, &m, &stats);
+            }
+        }
         finish_circle(
             &env,
             circle_id,
